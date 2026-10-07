@@ -3,8 +3,14 @@ using UnityEngine.InputSystem;
 
 public class VRMouseLook : MonoBehaviour
 {
+    private const string SensitivityPreferenceKey = "VRMouseLook.Sensitivity";
+    private const string DpiPreferenceKey = "VRMouseLook.DPI";
+
     [Header("視角靈敏度 (Sensitivity)")]
-    [SerializeField] private float mouseSensitivity = 0.15f; // 新版 Input System 的 Delta 數值較大，0.1~0.3 為合適區間
+    [SerializeField] private float mouseSensitivity = 0.15f;
+    [SerializeField] private float minMouseSensitivity = 0.02f;
+    [SerializeField] private float maxMouseSensitivity = 0.5f;
+    [SerializeField] private int mouseDpi = 800;
 
     [Header("上下仰角限制 (Clamp Pitch)")]
     [SerializeField] private float minPitch = -85f;
@@ -12,51 +18,128 @@ public class VRMouseLook : MonoBehaviour
 
     private float pitch = 0f;
     private float yaw = 0f;
+    private bool hasUnsavedSensitivity;
+    private bool hasUnsavedDpi;
+    private string mouseDpiInput = "800";
 
-    void Start()
+    private void Start()
     {
-        // 進入遊戲自動鎖定並隱藏游標
+        mouseSensitivity = Mathf.Clamp(
+            PlayerPrefs.GetFloat(SensitivityPreferenceKey, mouseSensitivity),
+            minMouseSensitivity,
+            maxMouseSensitivity);
+        mouseDpi = Mathf.Clamp(PlayerPrefs.GetInt(DpiPreferenceKey, mouseDpi), 100, 32000);
+        mouseDpiInput = mouseDpi.ToString();
+
         LockCursor();
 
-        // 讀取當前攝影機初始角度，避免開場視角瞬間歸零
+        // Keep the camera's starting angle instead of snapping it to zero.
         Vector3 rot = transform.localEulerAngles;
         pitch = rot.x > 180f ? rot.x - 360f : rot.x;
         yaw = rot.y;
     }
 
-    void Update()
+    private void Update()
     {
-        // 若偵測不到滑鼠硬體直接返回
-        if (Mouse.current == null) return;
-
-        // 按 Esc 釋放滑鼠游標
         if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
         {
-            UnlockCursor();
+            if (Cursor.lockState == CursorLockMode.Locked)
+            {
+                UnlockCursor();
+            }
+            else
+            {
+                SaveSettings();
+                LockCursor();
+            }
         }
 
-        // 游標釋放後，點擊畫面左鍵重新鎖定
-        if (Mouse.current.leftButton.wasPressedThisFrame && Cursor.lockState != CursorLockMode.Locked)
+        if (Mouse.current == null || Cursor.lockState != CursorLockMode.Locked)
         {
+            return;
+        }
+
+        Vector2 mouseDelta = Mouse.current.delta.ReadValue();
+        yaw += mouseDelta.x * mouseSensitivity;
+        pitch -= mouseDelta.y * mouseSensitivity;
+        pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
+
+        transform.localRotation = Quaternion.Euler(pitch, yaw, 0f);
+    }
+
+    private void OnGUI()
+    {
+        if (Cursor.lockState == CursorLockMode.Locked)
+        {
+            return;
+        }
+
+        const float panelWidth = 360f;
+        const float panelHeight = 205f;
+        float width = Mathf.Min(panelWidth, Screen.width - 24f);
+        float height = Mathf.Min(panelHeight, Screen.height - 24f);
+        Rect panel = new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height);
+
+        GUI.Box(panel, "遊戲設定");
+        GUILayout.BeginArea(new Rect(panel.x + 16f, panel.y + 32f, panel.width - 32f, panel.height - 44f));
+
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("滑鼠 DPI", GUILayout.Width(100f));
+        mouseDpiInput = GUILayout.TextField(mouseDpiInput, 6, GUILayout.Width(90f));
+        if (int.TryParse(mouseDpiInput, out int enteredDpi))
+        {
+            int clampedDpi = Mathf.Clamp(enteredDpi, 100, 32000);
+            if (clampedDpi != mouseDpi)
+            {
+                mouseDpi = clampedDpi;
+                PlayerPrefs.SetInt(DpiPreferenceKey, mouseDpi);
+                hasUnsavedDpi = true;
+            }
+        }
+        GUILayout.EndHorizontal();
+
+        GUILayout.Label("遊戲內靈敏度");
+        GUILayout.BeginHorizontal();
+        float newSensitivity = GUILayout.HorizontalSlider(mouseSensitivity, minMouseSensitivity, maxMouseSensitivity);
+        GUILayout.Label(newSensitivity.ToString("0.00"), GUILayout.Width(42f));
+        GUILayout.EndHorizontal();
+
+        if (!Mathf.Approximately(newSensitivity, mouseSensitivity))
+        {
+            mouseSensitivity = newSensitivity;
+            PlayerPrefs.SetFloat(SensitivityPreferenceKey, mouseSensitivity);
+            hasUnsavedSensitivity = true;
+        }
+
+        GUILayout.Label($"eDPI：{mouseDpi * mouseSensitivity:0.##}（{mouseDpi} × {mouseSensitivity:0.00}）");
+        GUILayout.Label("DPI 請填入滑鼠目前設定值；eDPI 僅供換算參考。");
+
+        if (GUILayout.Button("返回遊戲 (Esc)"))
+        {
+            SaveSettings();
             LockCursor();
         }
 
-        // 僅在游標鎖定狀態下處理旋轉
-        if (Cursor.lockState == CursorLockMode.Locked)
+        GUILayout.EndArea();
+
+        if ((hasUnsavedSensitivity || hasUnsavedDpi) && Event.current.type == EventType.MouseUp)
         {
-            // 讀取滑鼠每幀位移增量 (Delta)
-            Vector2 mouseDelta = Mouse.current.delta.ReadValue();
-
-            float mouseX = mouseDelta.x * mouseSensitivity;
-            float mouseY = mouseDelta.y * mouseSensitivity;
-
-            yaw += mouseX;
-            pitch -= mouseY;
-            pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
-
-            // 直接將歐拉角套用至攝影機
-            transform.localRotation = Quaternion.Euler(pitch, yaw, 0f);
+            SaveSettings();
         }
+    }
+
+    private void SaveSettings()
+    {
+        if (!hasUnsavedSensitivity && !hasUnsavedDpi)
+        {
+            return;
+        }
+
+        PlayerPrefs.SetFloat(SensitivityPreferenceKey, mouseSensitivity);
+        PlayerPrefs.SetInt(DpiPreferenceKey, mouseDpi);
+        PlayerPrefs.Save();
+        hasUnsavedSensitivity = false;
+        hasUnsavedDpi = false;
     }
 
     private void LockCursor()

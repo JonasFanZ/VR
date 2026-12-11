@@ -20,6 +20,13 @@ public class TargetSpawner : MonoBehaviour
     [Tooltip("標靶生成的垂直高度 (依全景照片路面高度微調)")]
     [SerializeField] private float groundHeight = -1.5f;
 
+    [Header("生成角度範圍設定 (Spawn Arc)")]
+    [Tooltip("標靶生成的水平總角度（180 表示僅在前方半圓生成）")]
+    [SerializeField, Range(10f, 360f)] private float spawnArcAngle = 180f;
+
+    [Tooltip("生成扇形的中心方向角（度，0 = 世界 +Z 正前方）")]
+    [SerializeField] private float centerAngle = 0f;
+
     private List<GameObject> activeTargets = new List<GameObject>();
 
     void Start()
@@ -46,8 +53,10 @@ public class TargetSpawner : MonoBehaviour
 
     private void SpawnGroundTarget()
     {
-        // 1. 水平 360 度隨機方位角
-        float angle = Random.Range(0f, 360f) * Mathf.Deg2Rad;
+        // 1. 水平扇形範圍隨機方位角（預設前方 180 度：-90° ~ +90°）
+        float halfArc = spawnArcAngle * 0.5f;
+        float angleDeg = centerAngle + Random.Range(-halfArc, halfArc);
+        float angle = angleDeg * Mathf.Deg2Rad;
 
         // 2. 隨機距離 (在最小與最大半徑之間隨機)
         float currentRadius = Random.Range(minSpawnRadius, maxSpawnRadius);
@@ -63,4 +72,40 @@ public class TargetSpawner : MonoBehaviour
         GameObject newTarget = Instantiate(targetPrefab, spawnPosition, Quaternion.identity);
         activeTargets.Add(newTarget);
     }
+
+#if UNITY_EDITOR
+    private void OnDrawGizmosSelected()
+    {
+        Vector3 origin = new Vector3(0f, groundHeight, 0f);
+        float halfArc = spawnArcAngle * 0.5f;
+        float minAngleDeg = centerAngle - halfArc;
+        float maxAngleDeg = centerAngle + halfArc;
+
+        Gizmos.color = new Color(0.2f, 0.85f, 1f, 0.8f);
+        DrawRadiusArc(origin, minSpawnRadius, minAngleDeg, maxAngleDeg);
+        DrawRadiusArc(origin, maxSpawnRadius, minAngleDeg, maxAngleDeg);
+
+        Vector3 leftDir = new Vector3(Mathf.Sin(minAngleDeg * Mathf.Deg2Rad), 0f, Mathf.Cos(minAngleDeg * Mathf.Deg2Rad));
+        Vector3 rightDir = new Vector3(Mathf.Sin(maxAngleDeg * Mathf.Deg2Rad), 0f, Mathf.Cos(maxAngleDeg * Mathf.Deg2Rad));
+        Gizmos.DrawLine(origin + leftDir * minSpawnRadius, origin + leftDir * maxSpawnRadius);
+        Gizmos.DrawLine(origin + rightDir * minSpawnRadius, origin + rightDir * maxSpawnRadius);
+    }
+
+    private void DrawRadiusArc(Vector3 origin, float radius, float startAngleDeg, float endAngleDeg)
+    {
+        const int segments = 24;
+        Vector3 prev = Vector3.zero;
+        for (int i = 0; i <= segments; i++)
+        {
+            float t = i / (float)segments;
+            float angleRad = Mathf.Lerp(startAngleDeg, endAngleDeg, t) * Mathf.Deg2Rad;
+            Vector3 point = origin + new Vector3(Mathf.Sin(angleRad), 0f, Mathf.Cos(angleRad)) * radius;
+            if (i > 0)
+            {
+                Gizmos.DrawLine(prev, point);
+            }
+            prev = point;
+        }
+    }
+#endif
 }

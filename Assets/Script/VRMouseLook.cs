@@ -16,8 +16,15 @@ public class VRMouseLook : MonoBehaviour
     [SerializeField] private float minPitch = -85f;
     [SerializeField] private float maxPitch = 85f;
 
+    [Header("左右視角限制 (Clamp Yaw)")]
+    [SerializeField] private bool clampYaw = true;
+    [SerializeField] private float minYaw = -90f;
+    [SerializeField] private float maxYaw = 90f;
+
     private float pitch = 0f;
     private float yaw = 0f;
+    private float initialYaw = 0f;
+    private float yawOffset = 0f;
     private bool hasUnsavedSensitivity;
     private bool hasUnsavedDpi;
     private string mouseDpiInput = "800";
@@ -37,6 +44,8 @@ public class VRMouseLook : MonoBehaviour
         Vector3 rot = transform.localEulerAngles;
         pitch = rot.x > 180f ? rot.x - 360f : rot.x;
         yaw = rot.y;
+        initialYaw = yaw;
+        yawOffset = 0f;
     }
 
     private void Update()
@@ -60,7 +69,18 @@ public class VRMouseLook : MonoBehaviour
         }
 
         Vector2 mouseDelta = Mouse.current.delta.ReadValue();
-        yaw += mouseDelta.x * mouseSensitivity;
+        if (clampYaw)
+        {
+            yawOffset = Mathf.Clamp(
+                yawOffset + mouseDelta.x * mouseSensitivity,
+                Mathf.Min(minYaw, maxYaw),
+                Mathf.Max(minYaw, maxYaw));
+            yaw = initialYaw + yawOffset;
+        }
+        else
+        {
+            yaw += mouseDelta.x * mouseSensitivity;
+        }
         pitch -= mouseDelta.y * mouseSensitivity;
         pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
 

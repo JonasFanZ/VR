@@ -768,6 +768,15 @@ namespace InfimaGames.LowPolyShooterPack
 					break;
 			}
 		}
+
+		/// <summary>
+		/// Sets whether the game cursor is locked and updates cursor visibility/lock state.
+		/// </summary>
+		public override void SetCursorLocked(bool locked)
+		{
+			cursorLocked = locked;
+			UpdateCursorState();
+		}
 		
 		/// <summary>
 		/// Movement.

@@ -9,6 +9,8 @@ namespace InfimaGames.LowPolyShooterPack
     /// </summary>
     public class CameraLook : MonoBehaviour
     {
+        public const string SensitivityPreferenceKey = "CameraLook.Sensitivity";
+
         #region FIELDS SERIALIZED
         
         [Header("Settings")]
@@ -28,6 +30,26 @@ namespace InfimaGames.LowPolyShooterPack
         [Tooltip("The speed at which the look rotation is interpolated.")]
         [SerializeField]
         private float interpolationSpeed = 25.0f;
+
+        [Header("Sensitivity Bounds")]
+
+        [Tooltip("Minimum allowed in-game sensitivity multiplier.")]
+        [SerializeField]
+        private float minSensitivity = 0.1f;
+
+        [Tooltip("Maximum allowed in-game sensitivity multiplier.")]
+        [SerializeField]
+        private float maxSensitivity = 5.0f;
+
+        [Header("Horizontal Clamp")]
+
+        [Tooltip("Limit horizontal rotation (yaw) relative to the starting facing direction.")]
+        [SerializeField]
+        private bool clampHorizontalRotation = true;
+
+        [Tooltip("Minimum and maximum left/right rotation angle in degrees (default -90 to 90 = 180°).")]
+        [SerializeField]
+        private Vector2 xClamp = new Vector2(-90f, 90f);
         
         #endregion
         
@@ -50,6 +72,44 @@ namespace InfimaGames.LowPolyShooterPack
         /// The camera's rotation.
         /// </summary>
         private Quaternion rotationCamera;
+        /// <summary>
+        /// Initial character rotation used as the center for horizontal clamping.
+        /// </summary>
+        private Quaternion initialCharacterRotation;
+        /// <summary>
+        /// Accumulated horizontal yaw offset in degrees from the initial facing direction.
+        /// </summary>
+        private float currentYawOffset;
+        /// <summary>
+        /// Default sensitivity captured from the serialized field before applying saved preferences.
+        /// </summary>
+        private float defaultSensitivity = 1.0f;
+
+        #endregion
+
+        #region PROPERTIES & PUBLIC METHODS
+
+        public float Sensitivity => sensitivity.x;
+        public float DefaultSensitivity => defaultSensitivity;
+        public float MinSensitivity => minSensitivity;
+        public float MaxSensitivity => maxSensitivity;
+
+        /// <summary>
+        /// Updates horizontal and vertical sensitivity within configured bounds.
+        /// </summary>
+        public void SetSensitivity(float value)
+        {
+            float clamped = Mathf.Clamp(value, minSensitivity, maxSensitivity);
+            sensitivity = new Vector2(clamped, clamped);
+        }
+
+        /// <summary>
+        /// Restores sensitivity to its initial serialized default.
+        /// </summary>
+        public void ResetSensitivity()
+        {
+            SetSensitivity(defaultSensitivity);
+        }
 
         #endregion
         
@@ -61,13 +121,26 @@ namespace InfimaGames.LowPolyShooterPack
             playerCharacter = ServiceLocator.Current.Get<IGameModeService>().GetPlayerCharacter();
             //Cache the rigidbody.
             playerCharacterRigidbody = playerCharacter.GetComponent<Rigidbody>();
+            //Capture default sensitivity before PlayerPrefs overrides it.
+            defaultSensitivity = Mathf.Clamp(sensitivity.x, minSensitivity, maxSensitivity);
         }
         private void Start()
         {
+            float initialSens = PlayerPrefs.HasKey(SensitivityPreferenceKey)
+                ? PlayerPrefs.GetFloat(SensitivityPreferenceKey, defaultSensitivity)
+                : defaultSensitivity;
+            SetSensitivity(initialSens);
+
             //Cache the character's initial rotation.
-            rotationCharacter = playerCharacter.transform.localRotation;
+            initialCharacterRotation = playerCharacterRigidbody != null
+                ? playerCharacterRigidbody.rotation
+                : playerCharacter.transform.rotation;
+            currentYawOffset = 0.0f;
+            rotationCharacter = initialCharacterRotation;
             //Cache the camera's initial rotation.
-            rotationCamera = transform.localRotation;
+            rotationCamera = Clamp(transform.localRotation);
+
+            SensitivitySettingsMenu.EnsureAttached(this, playerCharacter);
         }
         private void LateUpdate()
         {
@@ -77,38 +150,41 @@ namespace InfimaGames.LowPolyShooterPack
             frameInput *= sensitivity;
 
             //Yaw.
-            Quaternion rotationYaw = Quaternion.Euler(0.0f, frameInput.x, 0.0f);
+            if (clampHorizontalRotation)
+            {
+                float minYaw = Mathf.Min(xClamp.x, xClamp.y);
+                float maxYaw = Mathf.Max(xClamp.x, xClamp.y);
+                currentYawOffset = Mathf.Clamp(currentYawOffset + frameInput.x, minYaw, maxYaw);
+                rotationCharacter = initialCharacterRotation * Quaternion.Euler(0.0f, currentYawOffset, 0.0f);
+            }
+            else
+            {
+                rotationCharacter *= Quaternion.Euler(0.0f, frameInput.x, 0.0f);
+            }
+
             //Pitch.
             Quaternion rotationPitch = Quaternion.Euler(-frameInput.y, 0.0f, 0.0f);
-            
-            //Save rotation. We use this for smooth rotation.
-            rotationCamera *= rotationPitch;
-            rotationCharacter *= rotationYaw;
-            
-            //Local Rotation.
-            Quaternion localRotation = transform.localRotation;
+            rotationCamera = Clamp(rotationCamera * rotationPitch);
 
             //Smooth.
             if (smooth)
             {
                 //Interpolate local rotation.
-                localRotation = Quaternion.Slerp(localRotation, rotationCamera, Time.deltaTime * interpolationSpeed);
+                transform.localRotation = Quaternion.Slerp(transform.localRotation, rotationCamera, Time.deltaTime * interpolationSpeed);
                 //Interpolate character rotation.
-                playerCharacterRigidbody.MoveRotation(Quaternion.Slerp(playerCharacterRigidbody.rotation, rotationCharacter, Time.deltaTime * interpolationSpeed));
+                if (playerCharacterRigidbody != null)
+                    playerCharacterRigidbody.MoveRotation(Quaternion.Slerp(playerCharacterRigidbody.rotation, rotationCharacter, Time.deltaTime * interpolationSpeed));
+                else
+                    playerCharacter.transform.rotation = Quaternion.Slerp(playerCharacter.transform.rotation, rotationCharacter, Time.deltaTime * interpolationSpeed);
             }
             else
             {
-                //Rotate local.
-                localRotation *= rotationPitch;
-                //Clamp.
-                localRotation = Clamp(localRotation);
-
-                //Rotate character.
-                playerCharacterRigidbody.MoveRotation(playerCharacterRigidbody.rotation * rotationYaw);
+                transform.localRotation = rotationCamera;
+                if (playerCharacterRigidbody != null)
+                    playerCharacterRigidbody.MoveRotation(rotationCharacter);
+                else
+                    playerCharacter.transform.rotation = rotationCharacter;
             }
-            
-            //Set.
-            transform.localRotation = localRotation;
         }
 
         #endregion
@@ -131,6 +207,7 @@ namespace InfimaGames.LowPolyShooterPack
             //Clamp.
             pitch = Mathf.Clamp(pitch, yClamp.x, yClamp.y);
             rotation.x = Mathf.Tan(0.5f * Mathf.Deg2Rad * pitch);
+            rotation.Normalize();
 
             //Return.
             return rotation;

@@ -76,6 +76,11 @@ namespace InfimaGames.LowPolyShooterPack
         /// Returns the Look Input.
         /// </summary>
         public abstract Vector2 GetInputLook();
+
+        /// <summary>
+        /// Sets whether the game cursor is locked.
+        /// </summary>
+        public virtual void SetCursorLocked(bool locked) {}
         
         #endregion
 
